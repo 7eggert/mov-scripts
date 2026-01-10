@@ -5,9 +5,11 @@ use BE::Dir;
 use BE::Filter;
 use BE::GenRE;
 use Getopt::Long qw(:config bundling);
+use Encode qw(decode encode);
 
 use BE::mov::Languages qw(%Languages);
 use BE::mov::Filename;
+use BE::ISO936;
 
 my $noop = 0;
 my $keepfiles = 0;
@@ -62,6 +64,98 @@ sub add_prefix_n($@) {
 	return "".join("", map {"$prefix$_\n"} @_);
 }
 
+sub isoname($) {
+	return $_[0]->{Names_Native}[0]
+	||     $_[0]->{Names_eng}[0];
+}
+
+sub add_metadata(@) {
+	for my $fa (@_) {
+		my ($lang, $name, $orig);
+		if (@lang_audio) {
+			$lang = $lang_audio[0];
+			shift @lang_audio if !$one_lang;
+			goto add_data;
+			next;
+		};
+		my $extra = $fa->[1];
+		$extra =~ s/^\s+//;
+		$extra =~ s/\s+$//;
+		$extra =~ s/^- //;
+		$extra =~ /(\S+)(?:\s+(.*))?/;
+		my ($extra1, $extra2) = ($1, $2);
+		if ($extra =~ /^(([a-z]{2})(?:-[A-Z]{2})?)(?:\s+((\w+)(.+)?))?$/) {
+		#               12                              34    5
+			if (defined $3) {
+				$lang = $2;
+				if (defined $4 && lc($4) eq "original") {
+					$name = defined $5? $5 : "$1 (original)";
+					$orig = 1;
+				} else {
+					$name = $3;
+				}
+			} else {
+				$lang = $2;
+				$name = $extra;
+			}
+		} elsif($Languages{$extra1}) {
+			$lang = $extra1;
+			$name = $Languages{$extra1}{name}. defined $extra2? ", $extra2" : "";
+		} else {
+			$fa->[3] = $extra; # name
+		}
+
+		add_data:
+
+		my ($langfn, $langmeta, $title);;
+
+		$lang = "" unless length($lang);
+		if (defined $name) {
+			$name = " ".$name;
+		} else {
+			$name = "";
+		}
+		if (length($lang) == 2) {
+			$langfn = $lang;
+
+			if (defined (my $data = $Languages{$lang})) {
+				$langmeta = $data->{code3};
+				$title = $data->{name};
+			} elsif (defined (my $data = $BE::ISO936::lookup->{ISO639_1}{$lang})) {
+				$langmeta = $data->{ISO639_2};
+				$title = isoname($data);
+			} else {
+				goto default_lang;
+			}
+		} elsif (length($lang) == 3) {
+			if (defined (my $data = $BE::ISO936::lookup->{ISO639_1}{$lang})) {
+				$langfn = $data->{ISO639_1};
+				$langmeta = $data->{ISO639_2};
+				$title = isoname($data);
+			} else {
+				$langmeta = $lang;
+				$title=$lang.$name;
+			}
+		} elsif (length $lang) {
+			$langfn = $lang;
+			$title=$lang.$name;
+		} else {
+			default_lang:
+			if (!defined $name) {
+				$title = $fa->[1];
+				$title =~ s/^\s+//;
+				$title =~ s/\s+$//;
+				$title =~ s/^- //;
+			}
+		}
+
+		$fa->[2] = $langfn;
+		$fa->[3] = $langmeta;
+		$fa->[4] = $title;
+		$fa->[5] = $orig;
+	}
+}
+
 my $newline = ""; # not print newline before first file
 for my $f (@ARGV) {
 	print $newline;
@@ -98,7 +192,7 @@ for my $f (@ARGV) {
 		my $fn = BE::mov::Filename->new($fu->[0]);
 		$fn->probe();
 		die unless $fn->{json};
-#		print Data::Dumper->Dump([$fn->{json}], ["fn->{json}"]);
+
 		my $have_v = 0;
 		my $have_a = 0;
 		for my $stream (@{$fn->{json}{streams}}) {
@@ -133,6 +227,14 @@ for my $f (@ARGV) {
 		print STDERR "did not find adequate audio stream file for $f in $dirname\n";
 		next;
 	}
+
+	add_metadata(@fa);
+	add_metadata(@fs);
+
+	# sort by original-first, then by language code ascending, then by name
+	@fa = sort {(($b->[5]||0) cmp ($a->[5]||0)) || (($a->[2]||"") cmp ($b->[2]||"")) || ($a->[0] cmp $b->[0])} @fa;
+	@fs = sort {$a->[0] cmp $b->[0]} @fs;
+
 	print add_prefix_n("Audio: ", map {$_->[0]} @fa);
 	print add_prefix_n("Subtitle: ", map {$_->[0]} @fs);
 	print add_prefix_n("Chapters: ", map {$_->[0]} @fc);
@@ -149,79 +251,33 @@ for my $f (@ARGV) {
 		my @cmd_fc = ();
 		my @cmd_maps = ('-map', $fffileidx++);
 		my @cmd_meta = ();
-		my @la = ();
 		my @ls = ();
 		my @files = ($fv->[0]);
-		my $s = "";
 		my $ffaudioidx = 0;
-		for my $fa (sort {$a->[0] cmp $b->[0]} @fa) {
-			my $extra = $fa->[1];
-			$extra =~ s/^\s+//;
-			$extra =~ s/\s+$//;
-			$extra =~ s/^- //;
-			my $s = $extra;
-			if (@lang_audio) {
-				$s = $lang_audio[0];
-				shift @lang_audio if !$one_lang;
-			};
-			if ($s =~ /^([a-z]{2})(?:-[A-Z]{2})?$/) {
-				push(@{$fn->{lang}}, $s);
-				push(@la, $s);
-				if (defined $Languages{$1}) {
-					push(@cmd_meta, "-metadata:s:a:$ffaudioidx",
-						"title=$Languages{$1}{name}",
-						"-metadata:s:a:$ffaudioidx",
-						"language=$Languages{$1}{code3}");
-				} else {
-					goto default_lang;
-				}
-			} elsif ($s =~ /^[a-z]{3}$/) {
-				push(@cmd_meta, "-metadata:s:a:$ffaudioidx",
-					 "title=$s",
-					"-metadata:s:a:$ffaudioidx",
-					 "language=$s");
-			} else {
-				default_lang:
-				push(@cmd_meta, "-metadata:s:a:$ffaudioidx",
-					"title=$s") if $s ne "";
-			}
+
+		for my $fa (@fa) {
+			my ($langfn, $langmeta, $title) = @{$fa}[2..4];
+			push(@{$fn->{lang}}, $langfn) if defined $langfn;
+			push(@cmd_meta, "-metadata:s:a:$ffaudioidx",
+				"title=".decode("UTF-8", $title)) if defined $title;
+			push(@cmd_meta, "-metadata:s:a:$ffaudioidx",
+				"language=$langmeta") if defined $langmeta;
+
 			push (@cmd_fa, "-i", $fa->[0]);
 			push(@cmd_maps, '-map', $fffileidx++);
 			push(@files, $fa->[0]);
 			$ffaudioidx++;
 		}
+
 		my $ffstidx = 0;
-		for my $fs (sort {$a->[0] cmp $b->[0]} @fs) {
-			my $extra = $fs->[1];
-			$extra =~ s/^\s+//;
-			$extra =~ s/\s+$//;
-			$extra =~ s/^- //;
-			my $s = $extra;
-			if (@lang_st) {
-				$s = $lang_st[0];
-				shift @lang_st if !$one_lang;
-			};
-			if ($s =~ /^[a-z]{2}$/) {
-				push(@{$fn->{st}}, $s);
-				push(@ls, $extra);
-				if (defined $Languages{$s}) {
-					push(@cmd_meta, "-metadata:s:s:$ffstidx",
-						 "title=$Languages{$s}{name}",
-						"-metadata:s:s:$ffstidx",
-						 "language=$Languages{$s}{code3}");
-				} else {
-					goto default_st;
-				}
-			} elsif ($s =~ /^[a-z]{3}$/) {
-				push(@cmd_meta, "-metadata:s:s:$ffstidx",
-					 "title=$s",
-					"-metadata:s:s:$ffstidx",
-					 "language=$s");
-			} else {
-				default_st:
-				push(@cmd_meta, "-metadata:s:s:$ffstidx",
-					 "title=$s") if $s ne "";
-			}
+		for my $fs (@fs) {
+			my ($langfn, $langmeta, $title) = @{$fs}[2..4];
+			push(@{$fn->{st}}, $langfn) if defined $langfn;
+			push(@cmd_meta, "-metadata:s:s:$ffstidx",
+				"title=".decode("UTF-8", $title)) if defined $title;
+			push(@cmd_meta, "-metadata:s:s:$ffstidx",
+				"language=$langmeta") if defined $langmeta;
+
 			push (@cmd_fs, "-i", $fs->[0]);
 			push(@cmd_maps, '-map', $fffileidx++);
 			push(@files, $fs->[0]);
