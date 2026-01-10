@@ -49,10 +49,7 @@ our @TLTLD;
 
 our @Languages = ( [ "Deutsch mit Audiodeskription", "ger", "+H", [ "Mit Audiodeskription", qw(Audiodeskription Hörfassung Hörfilm) ] ],
                [ "English", "eng", ",en", [ qw(Englisch Originalversion OV), "Originalversion Mit Untertitel", "OV - English", "englische Fassung", "(Originalversion) (OV)" ] ],
-               [ "Danish", "dan", ",dk", [ qw(dan) ] ],
                [ "Français", "fre", ",fr", [ qw(Französisch), "Französische Originalfassung" ] ],
-               [ "Norwegian", "nor", ",no", [ qw(nor) ] ],
-               [ "Swedish", "swe", ",sv", [ qw(swe) ] ],
 );
 
 our %Languages = (
@@ -83,47 +80,5 @@ our %Languages = (
 		code2 => "en",
 		#code2p => 
 		fn_heuristic => [qw(Englisch Originalversion OV), "Originalversion Mit Untertitel", "OV - English", "englische Fassung", "(Originalversion) (OV)"],
-	},
-	dk => {
-		name => "Danish",
-		code3 => "dan",
-		code2 => "dk",
-		#code2p => 
-		fn_heuristic => [qw(dan)],
-	},
-	fr => {
-		name => "Français",
-		code3 => "fre",
-		code2 => "fr",
-		#code2p => 
-		fn_heuristic => [qw(Französisch), "Französische Originalfassung"],
-	},
-	no => {
-		name => "Norwegian",
-		code3 => "nor",
-		code2 => "no",
-		#code2p => 
-		fn_heuristic => [qw(nor)],
-	},
-	pt => {
-		name => "Português",
-		code3 => "por",
-		code2 => "po",
-		#code2p =>
-		fn_heuristic => [qw(po por)],
-	},
-	sv => {
-		name => "Swedish",
-		code3 => "swe",
-		code2 => "sv",
-		#code2p => 
-		fn_heuristic => [qw(swe)],
-	},
-	es => {
-		name => "Español",
-		code3 => "esp",
-		code2 => "es",
-		#code2p => 
-		fn_heuristic => [qw(esp)],
 	},
 );
