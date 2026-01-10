@@ -143,7 +143,7 @@ sub json_formats_v($;@) {
 		if (!defined $acodec) {
 			next if !defined $vcodec;
 			$name = "4k" if $w == 3840;
-			if (!defined $name || $name eq "DASH video" || $name eq "IOS") {
+			if (!defined $name || $name eq "DASH video" || $name eq "IOS" || $name eq "WEB-S") {
 				$name = "$h"."p";
 			}
 			my $v = {
