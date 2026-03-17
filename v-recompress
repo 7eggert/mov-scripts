@@ -49,12 +49,14 @@ for my $f (@ARGV) {
 	}
 
 	my $dir = BE::Dir::dirname($f);
+	my $basename = $f;
+	$basename =~ s,./,,;
 	my $dirents = BE::Dir::get_direntries($dir);
 	if (!defined $dirents) {
 		print STDERR "can't get directory entries of $dir\n";
 		next;
 	}
-	my $fbr = "$f.bitrate_ok";
+	my $fbr = "$basename.bitrate_ok";
 	if (grep({$_ eq $fbr} @$dirents)) {
 		print "\e[1m$fbr exists, skipping\e[0m\n";
 		next;
@@ -106,7 +108,7 @@ for my $f (@ARGV) {
 		{ $wanted_bitrate = 1500000; }
 	elsif ($height > 380)
 		{ $wanted_bitrate = 1024000; }
-	else { $wanted_bitrate = 768; }
+	else { $wanted_bitrate = 768000; }
 
 	if ($highq) {
 		$wanted_bitrate = int($wanted_bitrate*1.3)
