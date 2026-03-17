@@ -108,6 +108,24 @@ sub better_codec($$$)
 sub json_formats_a($;$);
 sub json_formats_v($;@);
 
+sub nameOrHeight($$)
+{
+	my ($name, $h) = @_;
+	my $height = "$h"."p";
+	if (!defined $name) {
+		return $height;
+	}
+	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V") {
+		if ($name eq $s) {
+			return $height;
+		}
+		if ($name =~ s/^(\d+[pi]\d*),\s+\Q$s\E$/$1/) {
+			return $name;
+		}
+	}
+	return $name;
+}
+
 sub json_formats_v($;@) {
 	my ($data, $iteration, $auto, $best_aac, $best_aac_drc, $best_opus, $best_combined) = @_;
 	$iteration = $iteration || 0;
@@ -143,9 +161,7 @@ sub json_formats_v($;@) {
 		if (!defined $acodec) {
 			next if !defined $vcodec;
 			$name = "4k" if $w == 3840;
-			if (!defined $name || $name eq "DASH video" || $name eq "IOS" || $name eq "WEB-S") {
-				$name = "$h"."p";
-			}
+			$name = nameOrHeight($name, $h);
 			my $v = {
 				h => $h,
 				w => $w,
@@ -168,7 +184,7 @@ sub json_formats_v($;@) {
 			my $better = 1;
 			$better = better_codec($best_video->{vcodec}, $vcodec, $h);
 			if (!defined $best_video || !(1*%$best_video)
-			|| $best_video->{h} < $h
+			|| defined_less_than($best_video->{h}, $h)
 			||     $best_video->{h} == $h
 			   && ($better > 0
 			   ||    $better == 0
@@ -233,6 +249,7 @@ sub json_formats_v($;@) {
 			} else {
 				# now $vcodec and $acodec is set
 				$name = "4k" if $w == 3840;
+				$name = nameOrHeight($name, $h);
 				die if !defined $h;
 				my $av = {
 					h => $h,
