@@ -14,7 +14,9 @@ my $subtitles_lvl = 1;
 sub help()
 {
 	print <<EOF;
-$0 [options] file_prefix [file_prefix] ...
+$0 [options] [source] ...
+-where-
+source is either a URL or json:filename.json (previously generated)
 
 file_prefix: Name of the file to be merged
              (an extension is automatically removed)
@@ -112,16 +114,30 @@ sub nameOrHeight($$)
 {
 	my ($name, $h) = @_;
 	my $height = "$h"."p";
-	if (!defined $name) {
+	my $LMH_re = qr/(?i:low|medium|high)/;
+	my $DO_re = qr/(?i:default|original)/;
+	if (!length($name)) {
 		return $height;
 	}
 	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V") {
 		if ($name eq $s) {
 			return $height;
 		}
-		if ($name =~ s/^(\d+[pi]\d*),\s+\Q$s\E$/$1/) {
-			return $name;
-		}
+		$name =~ s/^(\d+[pi]\d*|$LMH_re),\s+\Q$s\E$/$1/;
+		$name =~ s/^\((\d+[pi]\d*|$DO_re)\),\s+\Q$s\E$//;
+	}
+	if (!length($name)) { # again
+		return $height;
+	}
+	return $name;
+}
+
+sub nameAudio($)
+{
+	my ($name) = @_;
+	my $LMH_re = qr/(?i:low|medium|high)/;
+	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V") {
+		$name =~ s/^(\d+[pi]\d*|$LMH_re),\s+\Q$s\E$/$1/;
 	}
 	return $name;
 }
@@ -143,6 +159,7 @@ sub json_formats_v($;@) {
 
 
 		my $language = $format->{language};
+		$language = "unknown" if !defined $language;
 		my $format_id = $format->{format_id};
 		my $acodec = $format->{acodec};
 		$acodec = undef if !defined $acodec || $acodec eq 'none';
@@ -212,42 +229,9 @@ sub json_formats_v($;@) {
 			#print Data::Dumper->Dump([$format], ["format (acodec)"]),"\n";
 			if (!defined $vcodec) {
 				next;
-				# this is an audio only stream
-				# The following is redundant now, will be removed
-				$size = 0 if !defined $size;
-				next if !$size && !$do_no_size;
-				my $a = {
-					br => $br,
-					name => $name,
-					language => $language,
-					size => $size,
-					format_id => $format_id,
-					audio_ext => $format->{audio_ext},
-					acodec => $acodec,
-				};
-				if ($acodec eq "opus") {
-					if (!defined $best_opus
-					|| $best_opus->{size} <= $size) {
-						$best_opus = $a;
-					}
-				} elsif ($acodec =~ /^mp4a/) {
-					if ($format_id =~ /-drc$/) {
-						if (!defined $best_aac_drc
-						|| $best_aac_drc->{size} <= $size) {
-							$best_aac_drc = $a;
-						}
-					} else {
-						if (!defined $best_aac
-						|| $best_aac->{size} <= $size) {
-							$best_aac = $a;
-						}
-					}
-				} else {
-					print "ignoring acodec $acodec\n";
-					print Data::Dumper->Dump([$format], ["format"]);
-				}
 			} else {
 				# now $vcodec and $acodec is set
+				my $is_original = ($name || "") =~ /\boriginal\b/;
 				$name = "4k" if $w == 3840;
 				$name = nameOrHeight($name, $h);
 				die if !defined $h;
@@ -256,6 +240,8 @@ sub json_formats_v($;@) {
 					w => $w,
 					br => $br,
 					name => $name,
+					language => $language,
+					is_original => $is_original,
 					size => $size,
 					format_id => $format_id,
 					video_ext => $format->{video_ext},
@@ -265,10 +251,21 @@ sub json_formats_v($;@) {
 				};
 				my $better = better_codec_1080($best_combined->{vcodec}, $vcodec);
 				if (!defined $best_combined || !(1*%$best_combined)
-				|| $best_combined->{h} < $h
-				|| $better > 0
-				|| $better == 0 && defined_less_than($best_combined->{size}, $size)) {
+				|| $best_combined->{h} < $h) {
 					$best_combined = $av;
+				} elsif ($best_combined->{h} == $h) {
+					if (!defined $best_combined->{languages}) {
+						$best_combined->{languages}{$best_combined->{language}} = $best_combined;
+					}
+					if (!defined $best_combined->{languages}{$language}) {
+						$best_combined->{languages}{$language} = $av;
+					} else {
+						my $better = better_codec($best_combined->{languages}{$language}{vcodec}, $vcodec, $h);
+						if ($better > 0
+						||  $better == 0 && defined_less_than($best_combined->{languages}{$language}{size}, $size)) {
+							$best_combined->{languages}{$language} = $av;
+						}
+					}
 				}
 			}
 		}
@@ -405,6 +402,7 @@ sub json_formats_a($;$) {
 			# look for size on iterations 0,2,4
 
 			my $is_original = ($name || "") =~ /\boriginal\b/;
+			$name = nameAudio($name);
 			my $a = {
 				br => $br,
 				name => $name,
@@ -441,6 +439,7 @@ sub json_formats_a($;$) {
 			# now $vcodec and $acodec is set
 
 			$name = "4k" if $w == 3840;
+			$name = nameAudio($name);
 			die if !defined $h;
 			my $av = {
 				h => $h,
@@ -527,17 +526,18 @@ sub download_cmds($$) {
 	}
 	my $ext = $d->{video_ext};
 	my $suffix = "";
-	if ($d->{vcodec}) {
-		$suffix = length($d->{name})? " - $d->{name}"
-				  : length($d->{language})? " - $d->{language}"
-				  : "";
-	} elsif ($d->{acodec}) {
-#		$suffix = length($d->{language})? " - $d->{language}"
+#	currently both branches are the same
+#	if ($d->{vcodec}) {
 		$suffix = length($d->{language})
 		        ? " - $d->{language}" . ($d->{is_original}? " original" : "")
 				  : length($d->{name})? " - $d->{name}"
 				  : "";
-	}
+#	} elsif ($d->{acodec}) {
+#		$suffix = length($d->{language})
+#		        ? " - $d->{language}" . ($d->{is_original}? " original" : "")
+#				  : length($d->{name})? " - $d->{name}"
+#				  : "";
+#	}
 	$ext = $d->{audio_ext} if !defined $ext;
 	$ext .= "v" unless defined $d->{acodec};
 	$ext .= "a" unless defined $d->{vcodec} || $ext eq "m4a";
@@ -777,7 +777,7 @@ for my $f (@ARGV) {
 
 	my $data = $JSON->decode($json);
 	$data->{_json} = $json;
-	if (!$data) {
+	if (!$data || !($data->{_type})) {
 		print STDERR "error getting video data\n";
 		next;
 	}
