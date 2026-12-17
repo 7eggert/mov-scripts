@@ -58,12 +58,12 @@ sub probe($%) {
 	return $f->{json} if !$flags{force} && defined $f->{json};
 
 	my $prog = $flags{progname} || "ffprobe";
-		
+
 	my ($i, $o, $e, $res);
 	$e = gensym;
 	my $pid = open3($i, $o, $e,
 		$prog, qw(-hide_banner -show_chapters -show_programs -show_streams
-		-show_format -show_error -print_format json), $f->{name_orig});
+		-show_format -show_error -print_format json), "file:".$f->{name_orig});
 
 	my $ox;
 	{local $/; $/=undef; $ox = <$o>;}
@@ -147,7 +147,7 @@ sub fn_parse($%) {
 	my @f   = split(/ - /, $f);
 	my @p   = split(/\s+/, @f[@f-1]);
 	my @p2  = split(/\s+/, @f[@f-2]);
-	if (@p == 1 && $p[0] =~ /^\d+[ikp]$/ && grep {$_ eq $p[0]} @p2) {
+	if (@p == 1 && $p[0] =~ /^\d+[ikp]\d*$/ && grep {$_ eq $p[0]} @p2) {
 		pop @f;
 		@p = @p2;
 	}
@@ -156,7 +156,7 @@ sub fn_parse($%) {
 		if (/^\d{4}$/) {
 			push(@{$ret->{year}}, $_);
 			$shorten_f = 1;
-		} elsif (/^\d+[ikp](?:,\d+[ikp])*$/) { # 1234p, 567i,4k
+		} elsif (/^\d+[ikp]\d*(?:,\d+[ikp]\d*)*$/) { # 1080p50,1234p,567i,4k
 			push(@{$ret->{res}}, split(/,/, $_));
 			$shorten_f = 1;
 		} elsif (/^FSK\d+$/) {
@@ -186,12 +186,12 @@ sub fn_parse($%) {
 	} else {
 		pop @f if $shorten_f;
 	}
-	
+
 	probe_height($ret, %flags) if ($flags{vheight});
-	
+
 	joindata($ret);
 	$ret->{name_new} = \@f;
-	
+
 	return $ret;
 }
 
