@@ -4,6 +4,13 @@ use warnings;
 use strict;
 use Data::Dumper;
 use Getopt::Long qw(:config bundling);
+use Encode qw(encode decode);
+use Carp;
+$Carp::Verbose = 1;
+$SIG{__WARN__} = $SIG{__DIE__} = \&croak;
+
+use JSON;
+my $JSON = JSON->new->utf8;
 
 my $do_playlist = 0;
 my $split_chapters = 0;
@@ -60,8 +67,6 @@ GetOptions(
 #use File::Temp qw( );
 #use Getopt::Long qw(:config bundling);
 
-use JSON;
-my $JSON = JSON->new->utf8;
 
 sub  quoteShell(@)
 {
@@ -119,7 +124,7 @@ sub nameOrHeight($$)
 	if (!length($name)) {
 		return $height;
 	}
-	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V") {
+	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V", "VISI", "unknown") {
 		if ($name eq $s) {
 			return $height;
 		}
@@ -132,18 +137,67 @@ sub nameOrHeight($$)
 	return $name;
 }
 
+sub nameWithHeight($$)
+{
+	my ($name, $h) = @_;
+	my $height = "$h"."p";
+	my $LMH_re = qr/(?i:low|medium|high)/;
+	my $DO_re = qr/(?i:default|original)/;
+	if (!length($name)) {
+		return $height;
+	}
+	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V", "VISI", "unknown") {
+		if ($name eq $s) {
+			return $height;
+		}
+		$name =~ s/^(\d+[pi]\d*|$LMH_re),\s+\Q$s\E$/$1/;
+		$name =~ s/^\((\d+[pi]\d*|$DO_re)\),\s+\Q$s\E$//;
+	}
+	if (!length($name)) { # again
+		return $height;
+	}
+	$name = "$name - $height" if $name !~ /\Q$height\E$/;
+	return $name;
+}
+
 sub nameAudio($)
 {
 	my ($name) = @_;
+	return undef if !defined $name;
 	my $LMH_re = qr/(?i:low|medium|high)/;
-	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V") {
-		$name =~ s/^(\d+[pi]\d*|$LMH_re),\s+\Q$s\E$/$1/;
+	for my $s ("DASH video", "IOS", "WEB-S", "ANDR-V", "VISI", "unknown") {
+		$name =~ s/((?:^|, )\d+[pi]\d*|$LMH_re),\s+\Q$s\E$/$1/;
 	}
 	return $name;
 }
 
+sub best_combined_add($$) {
+	my ($best_combined, $av) = @_;
+	my $h = $av->{h};
+	my $language = $av->{language};
+	if (!defined $best_combined || !(1*%$best_combined)
+	|| $best_combined->{h} < $h) {
+		$best_combined = $av;
+	} elsif ($best_combined->{h} == $h) {
+		if (!defined $best_combined->{languages}) {
+			$best_combined->{languages}{$best_combined->{language}} = $best_combined;
+		}
+		if (!defined $best_combined->{languages}{$language}) {
+			$best_combined->{languages}{$language} = $av;
+		} else {
+			my $better = better_codec($best_combined->{languages}{$language}{vcodec}, $av->{vcodec}, $h);
+			if ($better > 0
+			||  $better == 0 && defined_less_than($best_combined->{languages}{$language}{size}, $av->{size})) {
+				$best_combined->{languages}{$language} = $av;
+			}
+		}
+	}
+	@_[0] = $best_combined;
+}
+
 sub json_formats_v($;@) {
 	my ($data, $iteration, $auto, $best_aac, $best_aac_drc, $best_opus, $best_combined) = @_;
+	$best_combined = {} if !defined $best_combined;
 	$iteration = $iteration || 0;
 	$auto = [];
 	my $best_video;
@@ -152,7 +206,6 @@ sub json_formats_v($;@) {
 	my $do_no_size = 1;
 
 	for my $format (@$data) {
-		#print Data::Dumper->Dump([$format], ["format"]),"\n";# if $format->{format} =~ /233/;
 		my $name = $format->{format_note};
 
 		next if defined $name && $name eq 'storyboard';
@@ -190,7 +243,6 @@ sub json_formats_v($;@) {
 				video_ext => $format->{video_ext},
 				vcodec => $vcodec,
 			};
-			#print Data::Dumper->Dump([$v], ["vcodec"]),"\n";
 
 			#Skip entries without file size on the first run
 			if (!$size && !$do_no_size) {
@@ -226,14 +278,13 @@ sub json_formats_v($;@) {
 				}
 			}
 		} else { # now $acodec is set
-			#print Data::Dumper->Dump([$format], ["format (acodec)"]),"\n";
 			if (!defined $vcodec) {
 				next;
 			} else {
 				# now $vcodec and $acodec is set
 				my $is_original = ($name || "") =~ /\boriginal\b/;
 				$name = "4k" if $w == 3840;
-				$name = nameOrHeight($name, $h);
+				$name = nameWithHeight($name, $h);
 				die if !defined $h;
 				my $av = {
 					h => $h,
@@ -249,24 +300,7 @@ sub json_formats_v($;@) {
 					audio_ext => $format->{audio_ext},
 					acodec => $acodec,
 				};
-				my $better = better_codec_1080($best_combined->{vcodec}, $vcodec);
-				if (!defined $best_combined || !(1*%$best_combined)
-				|| $best_combined->{h} < $h) {
-					$best_combined = $av;
-				} elsif ($best_combined->{h} == $h) {
-					if (!defined $best_combined->{languages}) {
-						$best_combined->{languages}{$best_combined->{language}} = $best_combined;
-					}
-					if (!defined $best_combined->{languages}{$language}) {
-						$best_combined->{languages}{$language} = $av;
-					} else {
-						my $better = better_codec($best_combined->{languages}{$language}{vcodec}, $vcodec, $h);
-						if ($better > 0
-						||  $better == 0 && defined_less_than($best_combined->{languages}{$language}{size}, $size)) {
-							$best_combined->{languages}{$language} = $av;
-						}
-					}
-				}
+				best_combined_add($best_combined, $av);
 			}
 		}
 	}
@@ -352,7 +386,7 @@ sub json_formats_a($;$) {
 	my $best_aac;
 	my $best_aac_drc;
 	my $best_opus;
-	my $best_combined;
+	my $best_combined = {};
 
 	#print "Iteration $iteration\n";
 
@@ -368,6 +402,7 @@ sub json_formats_a($;$) {
 		my $name = $format->{format_note};
 		next if defined $name && $name eq 'storyboard';
 		my $language = $format->{language};
+		$language = "unknown" if !defined $language;
 		my $format_id = $format->{format_id};
 		my $acodec = $format->{acodec};
 		if (!defined $acodec) {
@@ -391,9 +426,6 @@ sub json_formats_a($;$) {
 		my $pvcodec = $vcodec || "()";
 		my $psize = defined $size? $size : -1;
 
-		#print "###\n$format_id ac=$acodec ae=$format->{audio_ext} vc=$pvcodec $psize\n###\n";
-		#print Data::Dumper->Dump([$format]);
-
 		# now $acodec is set
 		if (!defined $vcodec) {
 			# this is an audio only stream
@@ -403,6 +435,7 @@ sub json_formats_a($;$) {
 
 			my $is_original = ($name || "") =~ /\boriginal\b/;
 			$name = nameAudio($name);
+			$language = "unknown" if !defined $language;
 			my $a = {
 				br => $br,
 				name => $name,
@@ -439,13 +472,14 @@ sub json_formats_a($;$) {
 			# now $vcodec and $acodec is set
 
 			$name = "4k" if $w == 3840;
-			$name = nameAudio($name);
+			$name = nameWithHeight($name, $h);
 			die if !defined $h;
 			my $av = {
 				h => $h,
 				w => $w,
 				br => $br,
 				name => $name,
+				language => $language,
 				size => $size,
 				format_id => $format_id,
 				video_ext => $format->{video_ext},
@@ -453,13 +487,7 @@ sub json_formats_a($;$) {
 				audio_ext => $format->{audio_ext},
 				acodec => $acodec,
 			};
-			my $better = better_codec_1080($best_combined->{vcodec}, $vcodec);
-			if (!defined $best_combined || !(1*%$best_combined)
-			|| $best_combined->{h} < $h
-			|| $better > 0
-			|| $better == 0 && $best_combined->{size} < $size) {
-				$best_combined = $av;
-			}
+			best_combined_add($best_combined, $av);
 		}
 	}
 	my $auto =[];
@@ -516,6 +544,7 @@ sub download_cmds($$);
 sub download_cmds($$) {
 	my %cmds = ();
 	my ($d, $v) = @_;
+	$d = $v->{data} if !%$d;
 	if (defined $d->{languages}) {
 		my $languages = delete($d->{languages});
 		for my $k (keys %$languages) {
@@ -528,8 +557,13 @@ sub download_cmds($$) {
 	my $suffix = "";
 #	currently both branches are the same
 #	if ($d->{vcodec}) {
+		$d->{language} = undef if $d->{vcodec} && $d->{language} eq "unknown";
 		$suffix = length($d->{language})
-		        ? " - $d->{language}" . ($d->{is_original}? " original" : "")
+		        ?   " - $d->{language}"
+		          . ($d->{is_original}? " original" : "")
+		          . (length($d->{name})
+		             ? " $d->{name}"
+		             : "")
 				  : length($d->{name})? " - $d->{name}"
 				  : "";
 #	} elsif ($d->{acodec}) {
@@ -539,12 +573,13 @@ sub download_cmds($$) {
 #				  : "";
 #	}
 	$ext = $d->{audio_ext} if !defined $ext;
-	$ext .= "v" unless defined $d->{acodec};
-	$ext .= "a" unless defined $d->{vcodec} || $ext eq "m4a";
+	$ext .= "v" if defined $d->{vcodec} && !defined $d->{acodec};
+	$ext .= "a" if defined $d->{acodec} && !defined $d->{vcodec};
 	my @ext_audio_arg;
 	$ext_audio_arg[0] = '-x' if $dl_mode eq 'a';
 	my @split_chapter_arg ;
 	$split_chapter_arg[0] = '--split-chapters' if $split_chapters;
+	#print Data::Dumper->Dump([$d, $v], [qw/d v/]),"\n";
 	my $cmd = ["yt-dlp", "--output", "$v->{title}$suffix.$ext", "-f", $d->{format_id}, @split_chapter_arg, @ext_audio_arg, "--no-playlist", $v->{data}->{webpage_url}];
 	if ($v->{json_fn}) {
 		$cmd = ["yt-dlp", "--output", "$v->{title}$suffix.$ext", "-f", $d->{format_id}, @split_chapter_arg, @ext_audio_arg, "--no-playlist", "--load-info-json", $v->{json_fn}];
@@ -675,8 +710,12 @@ EOF
 		}
 	}
 	if (defined $tnurl) {
-		$tnurl =~ /\.[^.]+$/;
+		$tnurl =~ /\.[\d\w]+$/;
 		my $ext = $&;
+		if (!defined $ext) {
+			$tnurl =~ /-(jpe?g|png|webp)$/i;
+			$ext = ".".lc($1) if defined $1;
+		}
 		if (!defined $ext) {
 			$ext = ".unknown_picture";
 		}
@@ -750,8 +789,9 @@ sub json_playlist($)
 
 for my $f (@ARGV) {
 	my $vdatafd;
-	if (($f =~ /\.json$/i && -f $f) || $f =~ s/^json://i) {
-		if (!open($vdatafd, "<:raw", $f)) {
+	my $fUTF = $f; $fUTF = encode("UTF-8", $fUTF) unless -f $f;
+	if (($f =~ /\.json$/i && -f $fUTF) || $f =~ s/^json://i) {
+		if (!open($vdatafd, "<:raw", $fUTF)) {
 			print STDERR "Can't open $f for reading: $!\n";
 			next;
 		}
@@ -768,7 +808,7 @@ for my $f (@ARGV) {
 			next;
 		}
 	};
-		my $json;
+	my $json;
 	{
 		local $/ = undef;
 		$json = <$vdatafd>;
@@ -779,6 +819,11 @@ for my $f (@ARGV) {
 	$data->{_json} = $json;
 	if (!$data || !($data->{_type})) {
 		print STDERR "error getting video data\n";
+		if (!$data) {
+			print STDERR "can't decodew JSON\n";
+		} elsif ($data && !($data->{_type})) {
+			print STDERR "_type attribute is missing from json\n";
+		}
 		next;
 	}
 	if ($data->{_type} eq "playlist") {
