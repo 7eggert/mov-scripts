@@ -2,6 +2,8 @@
 use strict;
 use warnings;
 
+my $BIN = "/usr/bin/ffmpeg";
+
 #my @Audio = ("mit Audiodeskription", qw(Audiodeskription Englisch Hörfassung Hörfilm Originalversion \(Originalversion\) Französisch \(Französisch\)));
 my @Audios = ( [ "Deutsch mit Audiodeskription", "ger", "+H", [ "Mit Audiodeskription", qw(Audiodeskription Hörfassung Hörfilm deu-ad) ] ],
                [ "Klare Sprache", "ger", "+K", [ "Klare Sprache" ] ],
@@ -128,7 +130,7 @@ for my $f (@ARGV) {
 	}
 	print "Destination: $F\n";
 
-	my @cmd = ("avconv", "-hide_banner", @ins, @maps, @meta, qw(-c copy), $F);
+	my @cmd = ($BIN, "-hide_banner", @ins, @maps, @meta, qw(-c copy), $F);
 	print("\n", join(" ", @cmd),"\n\n");
 
 	my $sysret = system(@cmd);
