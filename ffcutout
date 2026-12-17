@@ -18,9 +18,14 @@ my @files = ();
 my @ranges = ();
 my @keepranges;
 
+my $audiotracks=1;
+
 for (my $i=0; $i<@ARGV;) {
 	my $a = $ARGV[$i];
-	if ($a =~ $timerangere) {
+	if ($a =~ /^-a=?(\d+)$/) {
+		$audiotracks=$1;
+		++$i;
+	} elsif ($a =~ $timerangere) {
 		my @match = ($a, @{^CAPTURE});
 #		print (join(', ', @match), "\n");
 		push(@ranges, [@match]);
@@ -75,7 +80,7 @@ if (!@ranges) {
 	}
 }
 
-	
+
 for (my $i=0; $i < @ranges; $i++) {
 	my $x = $ranges[$i];
 	if (!defined $x->[1]
@@ -110,19 +115,28 @@ sub end($) {
 	return $secs;
 }
 
+sub stringrep($$$) {
+	my ($format, $first, $last) = @_;
+	my $ret = '';
+	for (my $i=$first; $i<=$last; ++$i) {
+		$ret .= sprintf($format, $i);
+	}
+	return $ret;
+}
+
 {
 	my $x = begin($ranges[0]);
 	if ($x != 0) {
 		push(@keepranges, "end=$x");
 	}
-	
+
 	$x = end($ranges[0]);
 	for (my $i=1; $i < @ranges; $i++) {
 		my $y = begin($ranges[$i]);
 		push(@keepranges, "start=$x:end=$y");
 		$x = end($ranges[$i]);
 	}
-	
+
 	if ($x != 0) {
 		push(@keepranges, "start=$x");
 	}
@@ -138,20 +152,26 @@ $filter_complex .= "concat=n=".(1*@keepranges)."[out]\n";
 =cut
 my $filter_complex = "\n";
 for(my $i=0; $i<@keepranges; ++$i) {
-	$filter_complex .= "[0]trim=${keepranges[$i]},setpts=PTS-STARTPTS[x$i],\n"
-	                .  "[0]atrim=${keepranges[$i]},asetpts=PTS-STARTPTS[y$i],\n";
-}
+	$filter_complex .= "[0]trim=${keepranges[$i]},setpts=PTS-STARTPTS[iv$i],\n";
+	for (my $j=0; $j < $audiotracks; ++$j) {
+		$filter_complex .= sprintf("[0:a:%d]atrim=${keepranges[$i]},asetpts=PTS-STARTPTS[ia${i}s%d],\n", $j, $j+1);
+}	}
 #for(my $i=0; $i<@keepranges; ++$i) {$filter_complex .= "[x$i]"};
 #$filter_complex .= "concat=n=".(1*@keepranges)."[vout];\n";
 #for(my $i=0; $i<@keepranges; ++$i) {$filter_complex .= "[y$i]"};
 #$filter_complex .= "concat=n=".(1*@keepranges)."[aout];\n";
 
-for(my $i=0; $i<@keepranges; ++$i) {$filter_complex .= "[x$i][y$i]"};
-$filter_complex .= "concat=n=".(1*@keepranges).":v=1:a=1[v][a]\n";
-
+for(my $i=0; $i<@keepranges; ++$i) {$filter_complex .= "[iv$i]" . stringrep("[ia${i}s%d]", 1, $audiotracks)};
+$filter_complex .= "concat=n=".(1*@keepranges).":v=1:a=${audiotracks}[v]".stringrep("[a%d]",1,$audiotracks)."\n";
 
 my @cmd = ("ffmpeg", "-hide_banner", "-i", $files[0], "-filter_complex", $filter_complex,
-           "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac", $files[1]);
+           "-map", "[v]");
+
+for (my $i=1; $i<=$audiotracks; ++$i) {
+	@cmd = (@cmd, "-map", "[a$i]");
+}
+
+@cmd = (@cmd, "-c:v", "libx264", "-c:a", "aac", $files[1]);
 
 print(join(' ', @cmd),"\n");
 
