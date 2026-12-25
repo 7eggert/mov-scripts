@@ -1,0 +1,51 @@
+#!/usr/bin/perl
+use warnings;
+use strict;
+
+if (!@ARGV) {
+        print(<<EOF);
+ffstretchaudio infile.mp4 length_audio length_video outgile.mkv
+
+Assumes that the audio in infile is length_audio (as a time like hh:mm:ss)
+and the video is length_video (same rules). The default output file will be
+named foo.mkv if the input file is named foo.mp4; otherwise it's the input
+file name with ".mkv" appended. Specify an output file name to use that
+instead.
+
+EOF
+
+exit(1);
+}
+
+my ($fn, $audio_t, $video_t, $out) = @ARGV;
+
+if (!defined $out) {
+        ($out = $fn) =~ s/\.mp4$//i;
+        $out .= ".mkv"
+}
+
+my ($a, $v);
+
+if ($audio_t =~ /^(?:(?:(\d+):)?(\d+):)?(\d+)$/) {
+        my ($h, $m, $s) = ($1||0, $2||0, $3||0);
+        print "$audio_t $h, $m, $s\n";
+        $a = $h*60*60 + $m*60 + $s;
+} else {
+        die "bad audio time"
+}
+
+if ($video_t =~ /^(?:(?:(\d+):)?(\d+):)?(\d+)$/) {
+        my ($h, $m, $s) = ($1||0, $2||0, $3||0);
+        print "$video_t $h, $m, $s\n";
+        $v = $h*60*60 + $m*60 + $s;
+} else {
+        die "bad video time"
+}
+
+my $atempo = $a / $v;
+
+my @cmd = ("ffmpeg", "-i", $fn, "-filter:a", "atempo=$atempo", "-map", "0", "-c", "copy", "-c:a", "aac", "-to", $video_t, "-max_interleave_delta", "0", "-reset_timestamps", "1", $out);
+print (join(" ", @cmd), "\n");
+exec(@cmd)
+
+#avconv -i Strip the Cosmos - Die Große Mauer - 720p.mp4 -filter:a atempo=0.989518 -map 0 -c copy -c:a aac -to 47:42 Strip the Cosmos - Die Große Mauer - 720p.mkv
