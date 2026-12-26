@@ -44,7 +44,7 @@ if ($video_t =~ /^(?:(?:(\d+):)?(\d+):)?(\d+)$/) {
 
 my $atempo = $a / $v;
 
-my @cmd = ("ffmpeg", "-i", $fn, "-filter:a", "atempo=$atempo", "-map", "0", "-c", "copy", "-c:a", "aac", "-to", $video_t, "-max_interleave_delta", "0", "-reset_timestamps", "1", $out);
+my @cmd = ("ffmpeg", "-hide_banner", "-i", $fn, "-filter:a", "atempo=$atempo", "-map", "0", "-c", "copy", "-c:a", "aac", "-to", $video_t, "-max_interleave_delta", "0", "-reset_timestamps", "1", $out);
 print (join(" ", @cmd), "\n");
 exec(@cmd)
 
