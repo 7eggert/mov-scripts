@@ -648,7 +648,7 @@ sub json_doDownload($)
 			for my $c (@{$data->{chapters}}) {
 				print $fd <<EOF;
 [CHAPTER]
-TIMEBASE=1/1000
+TIMEBASE=1/1
 START=$c->{start_time}
 END=$c->{end_time}
 title=$c->{title}
