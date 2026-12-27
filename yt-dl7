@@ -172,12 +172,12 @@ sub json_formats_v($;@) {
 			||     $best_video->{h} == $h
 			   && ($better > 0
 			   ||    $better == 0
-			      && $best_video->{size} < $size)) {
+			      && defined_less_than($best_video->{size}, $size))) {
 				$best_video = $v;
 			}
 			if ($h == 1440 && (
 				   !defined $video_1440p
-				|| $video_1440p->{size} < $size
+				|| defined_less_than($video_1440p->{size}, $size)
 			)) {
 				$video_1440p = $v;
 			}
@@ -187,7 +187,7 @@ sub json_formats_v($;@) {
 				} else {
 					$better = better_codec_1080($video_1080p->{vcodec}, $vcodec);
 				   if ($better > 0
-				   || $better == 0 && $video_1080p->{size} < $size) {
+				   || $better == 0 && defined_less_than($video_1080p->{size}, $size)) {
 				   	$video_1080p  = $v;
 				   }
 				}
