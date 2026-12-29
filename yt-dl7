@@ -112,6 +112,42 @@ sub better_codec($$$)
 	return 0;
 }
 
+sub better_video($$)
+{
+	my ($a, $b) = @_;
+	$a = undef if defined $a && !(1*%$a);
+	return $a if !defined $b;
+	return $b if !defined $a || !(1*%$b);
+	$b->{language} = "unknown" if !defined $b->{language};
+	my $l = $b->{language};
+	if ($a->{languages}) {
+		$a->{languages}{$l} = better_video($a->{languages}{$l}, $b);
+		return $a;
+	} elsif ($a->{language} ne $l) {
+		return { languages => { $a->{language} => $a, $l => $b }};
+	}
+
+	return $b if defined_less_than($a->{h}, $b->{h});
+	return $a if defined_less_than($b->{h}, $a->{h});
+	my $better = better_codec($a->{vcodec}, $b->{vcodec}, $a->{h});
+	return $a if $better == 1;
+	return $b if $better == -1;
+
+	$a->{url} =~ /_(\d+)\.[^.]+$/;
+	my $an = $1;
+	$b->{url} =~ /_(\d+)\.[^.]+$/;
+	my $bn = $1;
+
+	#print ("$an $bn\n");
+	return $b if defined_less_than($an, $bn);
+	#print ("asd\n");
+	return $a;
+}
+
+sub update_best_video($$) {
+	@_[0] = better_video(@_[0],$_[1]);
+}
+
 sub json_formats_a($;$);
 sub json_formats_v($;@);
 
@@ -140,6 +176,7 @@ sub nameOrHeight($$)
 sub nameWithHeight($$)
 {
 	my ($name, $h) = @_;
+	return $name if !$h;
 	my $height = "$h"."p";
 	my $LMH_re = qr/(?i:low|medium|high)/;
 	my $DO_re = qr/(?i:default|original)/;
@@ -169,30 +206,6 @@ sub nameAudio($)
 		$name =~ s/((?:^|, )\d+[pi]\d*|$LMH_re),\s+\Q$s\E$/$1/;
 	}
 	return $name;
-}
-
-sub best_combined_add($$) {
-	my ($best_combined, $av) = @_;
-	my $h = $av->{h};
-	my $language = $av->{language};
-	if (!defined $best_combined || !(1*%$best_combined)
-	|| $best_combined->{h} < $h) {
-		$best_combined = $av;
-	} elsif ($best_combined->{h} == $h) {
-		if (!defined $best_combined->{languages}) {
-			$best_combined->{languages}{$best_combined->{language}} = $best_combined;
-		}
-		if (!defined $best_combined->{languages}{$language}) {
-			$best_combined->{languages}{$language} = $av;
-		} else {
-			my $better = better_codec($best_combined->{languages}{$language}{vcodec}, $av->{vcodec}, $h);
-			if ($better > 0
-			||  $better == 0 && defined_less_than($best_combined->{languages}{$language}{size}, $av->{size})) {
-				$best_combined->{languages}{$language} = $av;
-			}
-		}
-	}
-	@_[0] = $best_combined;
 }
 
 sub json_formats_v($;@) {
@@ -226,7 +239,10 @@ sub json_formats_v($;@) {
 		my $size = $format->{filesize};
 		my $h = $format->{height} || 0;
 		my $w = $format->{width};
-		#print "here $format->{format}\n";
+		#print Data::Dumper->Dump([$format], [qw[format]]), "\n";
+		if (!defined $vcodec && !defined $acodec && $format->{video_ext} eq "mp4") {
+			$acodec = $vcodec = "mp4"; # dummy value
+		}
 		if (!defined $acodec) {
 			next if !defined $vcodec;
 			$name = "4k" if $w == 3840;
@@ -238,6 +254,7 @@ sub json_formats_v($;@) {
 				name => $name,
 				language => $language,
 				size => $size,
+				url => $format->{url},
 				format_id => $format_id,
 				video_ext => $format->{video_ext},
 				vcodec => $vcodec,
@@ -249,42 +266,17 @@ sub json_formats_v($;@) {
 				next;
 			}
 
-			my $better = 1;
-			$better = better_codec($best_video->{vcodec}, $vcodec, $h);
-			if (!defined $best_video || !(1*%$best_video)
-			|| defined_less_than($best_video->{h}, $h)
-			||     $best_video->{h} == $h
-			   && ($better > 0
-			   ||    $better == 0
-			      && defined_less_than($best_video->{size}, $size))) {
-				$best_video = $v;
-			}
-			if ($h == 1440 && (
-				   !defined $video_1440p
-				|| defined_less_than($video_1440p->{size}, $size)
-			)) {
-				$video_1440p = $v;
-			}
-			if ($h == 1080) {
-				if (!defined $video_1080p) {
-					$video_1080p  = $v;
-				} else {
-					$better = better_codec_1080($video_1080p->{vcodec}, $vcodec);
-				   if ($better > 0
-				   || $better == 0 && defined_less_than($video_1080p->{size}, $size)) {
-				   	$video_1080p  = $v;
-				   }
-				}
-			}
+			update_best_video($best_video,  $v);
+			update_best_video($video_1440p, $v) if $h == 1440;
+			update_best_video($video_1080p, $v) if ($h == 1080);
 		} else { # now $acodec is set
 			if (!defined $vcodec) {
 				next;
 			} else {
 				# now $vcodec and $acodec is set
 				my $is_original = ($name || "") =~ /\boriginal\b/;
-				$name = "4k" if $w == 3840;
+				$name = "4k" if ($w||0) == 3840;
 				$name = nameWithHeight($name, $h);
-				die if !defined $h;
 				my $av = {
 					h => $h,
 					w => $w,
@@ -293,13 +285,14 @@ sub json_formats_v($;@) {
 					language => $language,
 					is_original => $is_original,
 					size => $size,
+					url => $format->{url},
 					format_id => $format_id,
 					video_ext => $format->{video_ext},
 					vcodec => $vcodec,
 					audio_ext => $format->{audio_ext},
 					acodec => $acodec,
 				};
-				best_combined_add($best_combined, $av);
+				update_best_video($best_combined, $av);
 			}
 		}
 	}
@@ -441,6 +434,7 @@ sub json_formats_a($;$) {
 				language => $language,
 				is_original => $is_original,
 				size => $size,
+				url => $format->{url},
 				format_id => $format_id,
 				audio_ext => $format->{audio_ext},
 				acodec => $acodec,
@@ -486,7 +480,7 @@ sub json_formats_a($;$) {
 				audio_ext => $format->{audio_ext},
 				acodec => $acodec,
 			};
-			best_combined_add($best_combined, $av);
+			update_best_video($best_combined, $av);
 		}
 	}
 	my $auto =[];
